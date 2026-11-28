@@ -94,8 +94,9 @@ Coherence in Chemistry: Foundations and Frontiers"></textarea>
       </section>
 
       <aside class="panel side-panel">
-        <div class="side-eyebrow">Input guidelines</div>
-        <h2>统一输入格式</h2>
+        <h2>检索选项</h2>
+        <details class="guide">
+          <summary>输入格式说明</summary>
         <div class="rule">
           <strong>一行一个完整标题</strong>
           <p>无需作者、年份、期刊名或 DOI；空行自动忽略，顺序原样保留。</p>
@@ -109,6 +110,7 @@ Coherence in Chemistry: Foundations and Frontiers"></textarea>
           <strong>整条参考文献也行</strong>
           <p>引号里的标题会被提取；行尾 <code>doi:10.xxxx/...</code> 会先验证再采用。</p>
         </div>
+        </details>
         <label class="setting"><input id="openalex" type="checkbox" checked><span>Crossref 不足时用 OpenAlex 兜底</span></label>
         <label class="setting"><input id="dedup" type="checkbox" checked><span>相同标题只查询一次</span></label>
         <div class="rule">
@@ -208,8 +210,9 @@ https://doi.org/10.1073/pnas.2321668121"></textarea>
       </section>
 
       <aside class="panel side-panel">
-        <div class="side-eyebrow">Download rules</div>
-        <h2>下载说明</h2>
+        <h2>下载选项</h2>
+        <details class="guide">
+          <summary>下载顺序与失败说明</summary>
         <div class="rule">
           <strong>每篇论文的尝试顺序</strong>
           <ol class="steps">
@@ -222,6 +225,7 @@ https://doi.org/10.1073/pnas.2321668121"></textarea>
           <strong>都失败时</strong>
           <p>该行会标出原因（无开放获取 / 需订阅 / 验证码 / 超时）。可点「浏览器打开」自行下载，或点「机构登录」登录一次后重试；失败的行可以单独重试。</p>
         </div>
+        </details>
         <div class="rule">
           <strong>下载通道</strong>
           <p>Sci-Hub、机构订阅、出版社 API 密钥、命名模板和并发数都在「设置」里，对每一页都生效。</p>

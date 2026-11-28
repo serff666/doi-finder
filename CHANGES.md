@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Results and side panels**
+- Download tables no longer squeeze the DOI column: every results table fixed its first column at 54 px (meant for the row number), so on ② and the in-page download details a DOI wrapped over five lines.
+- The side panels of ① and ② now open with their options; the long explanations (input format; order of attempts and failures) fold into an expandable section, so the results start on the first screen.
+
 **File names**
 - The default file name is now `{year}_{first_author}_{title}` (year first, then author). A saved setting that is still the old default `{first_author}_{year}_{title}` is switched automatically; any other template is left alone. Files already on disk are not renamed.
 
