@@ -302,7 +302,11 @@ textarea.smallinput.mirrors { font: 11.5px/1.75 var(--mono); resize: vertical; m
 .results-table thead { background: var(--surface-2); color: var(--muted); text-align: left; text-transform: uppercase; letter-spacing: .4px; font-size: 11px; }
 .results-table th, .results-table td { padding: 12px 16px; border-top: 1px solid var(--line-2); vertical-align: top; }
 .results-table tbody tr:hover > td { background: var(--surface-2); }
-.results-table th:first-child, .results-table td:first-child { padding-left: 22px; width: 54px; }
+.results-table th:first-child, .results-table td:first-child { padding-left: 22px; }
+/* only a row-number or checkbox column is narrow; a first column holding a DOI must not be squeezed */
+.results-table td.num, .results-table td.checkcell, .results-table th.checkcell { width: 54px; }
+.results-table td:first-child .doi-link { word-break: normal; overflow-wrap: anywhere; }
+.results-table td:first-child:has(.doi-link) { min-width: 190px; }
 .results-table td.num { color: var(--faint); font-weight: 750; }
 .title-main { font-weight: 650; line-height: 1.5; color: var(--ink); max-width: 330px; word-wrap: break-word; }
 .match-title { max-width: 300px; color: var(--muted); line-height: 1.5; word-wrap: break-word; }
