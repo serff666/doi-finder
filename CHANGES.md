@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**ResearchGate: no more covers instead of papers**
+- A paper's cover, frontispiece, issue information or correction is a separate record with its own DOI and the paper's title behind a prefix ("Front Cover: <title>"); it scored ~0.9 against the paper and could win the match, so the "PDF" was a one-page cover. The matcher now pushes such records down unless the input itself names one (`doi_engine.side_record`), for title matching and for validated references; when only a cover is found the row is "not found" instead of downloading the cover.
+- The ResearchGate page marks cover / correction entries of a profile and leaves them unticked, uses the profile owner as author hint, and downloads only confident matches; uncertain ones go to ① to check.
+- The download panel on that page reused the page's own "Open and log in" id (`rgOpen`), so its "open folder" button did nothing; panel ids no longer collide with page ids (checked in `web_shell_check`).
+
+**Every download panel has the tools of ② DOI → PDF**
+- Rows show status, DOI link and title, with "Open in browser", "Institutional login", "File my own PDF" and "Remove" (fetched rows: "File again", "Remove"); a "More" menu opens the pending ones in the browser, sends them to the preprint finder, and exports the results or the unfetched list.
+- `/api/attach` with a workspace files the PDF the way a download of that page would: collection folder, structure sub-folder, one index at the workspace root (`tests/test_attach.py`).
+
 **Results and side panels**
 - Download tables no longer squeeze the DOI column: every results table fixed its first column at 54 px (meant for the row number), so on ② and the in-page download details a DOI wrapped over five lines.
 - The side panels of ① and ② now open with their options; the long explanations (input format; order of attempts and failures) fold into an expandable section, so the results start on the first screen.

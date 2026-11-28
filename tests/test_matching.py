@@ -448,3 +448,45 @@ def test_alternates_carry_first_author_and_evidence():
     assert alt["evidence"] == {"year": "mismatch", "author": "mismatch"}
     r = run([pre, pub], None)
     assert "evidence" not in r["alts"][0] and r["alts"][0]["first_author"]
+
+
+# ---- covers, frontispieces and corrections are separate records with the paper's title --------------
+PAPER = "Visible-Light Photocatalytic Synthesis of Benzofurans via Radical Cyclization"
+
+
+def test_cover_record_never_beats_the_paper():
+    http = FakeHttp([
+        cr("10.1002/chem.cover", "Front Cover: " + PAPER, 2023, ["Li Wang"], "Chem. Eur. J."),
+        cr("10.1002/chem.frontis", "Frontispiece: " + PAPER, 2023, ["Li Wang"], "Chem. Eur. J."),
+        cr("10.1002/chem.paper", PAPER + ".", 2023, ["Li Wang"], "Chem. Eur. J."),
+    ])
+    r = de.resolve(PAPER, http, use_openalex=False)
+    assert r["doi"] == "10.1002/chem.paper" and r["status"] == "matched", r
+
+
+def test_only_a_cover_found_is_not_a_match():
+    """The paper itself is not in the index: report not found, do not download its cover."""
+    http = FakeHttp([cr("10.1002/chem.cover", "Cover Feature: " + PAPER, 2023, ["Li Wang"])])
+    r = de.resolve(PAPER, http, use_openalex=False)
+    assert r["status"] == "not_found" and not r["doi"], r
+
+
+def test_correction_record_does_not_win_for_the_paper():
+    http = FakeHttp([cr("10.1021/corr", "Correction to " + PAPER, 2024, ["Li Wang"])])
+    assert de.resolve(PAPER, http, use_openalex=False)["status"] == "not_found"
+
+
+def test_asking_for_the_cover_still_finds_the_cover():
+    http = FakeHttp([cr("10.1002/chem.cover", "Front Cover: " + PAPER, 2023, ["Li Wang"]),
+                     cr("10.1002/chem.paper", PAPER, 2023, ["Li Wang"])])
+    r = de.resolve("Front Cover: " + PAPER, http, use_openalex=False)
+    assert r["doi"] == "10.1002/chem.cover", r
+
+
+def test_side_record_does_not_flag_ordinary_titles():
+    for t in ("Covering the gap between theory and experiment", "Corrections in quantum chemistry",
+              "Coverage-dependent adsorption", "Front-end design of reactors"):
+        assert de.side_record(t) == "", t
+    for t, kind in (("Inside Back Cover: X", "cover"), ("Cover Picture: X", "cover"), ("Frontispiece: X", "cover"),
+                    ("Issue Information", "cover"), ("Correction to: X", "notice"), ("Erratum", "notice")):
+        assert de.side_record(t) == kind, t

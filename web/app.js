@@ -85,6 +85,17 @@ window.addEventListener("unhandledrejection", (e) => {
     if (!res.ok) throw new Error(friendly(data.error || `HTTP ${res.status}`));
     return data;
   }
+  // "找预印本版本": put DOIs that could not be fetched on the preprint page (② and every download panel)
+  function sendToPreprint(dois) {
+    dois = [...new Set((dois || []).filter(Boolean))];
+    if (!dois.length) return toast("没有未获取的条目");
+    const have = new Set($("ppInput").value.split(/\r?\n/).map((x) => x.trim().toLowerCase()));
+    $("ppInput").value = ($("ppInput").value.trim() ? $("ppInput").value.trim() + "\n" : "")
+      + dois.filter((d) => !have.has(d.toLowerCase())).join("\n");
+    showTab("preprint");
+    feedback("ppFeedback", `已填入 ${dois.length} 个没下到的 DOI，点「查找预印本」`);
+  }
+
   // In the desktop app (desktop.py) files are written through the native "Save as" dialog;
   // in a browser they go through the browser's download.
   const desk = () => (window.pywebview && window.pywebview.api) || null;
@@ -1456,7 +1467,7 @@ window.addEventListener("unhandledrejection", (e) => {
           <label class="dl-lab" for="${P("Dir")}">本页下载设置</label>
           <input class="smallinput dl-dir" id="${P("Dir")}" type="text" spellcheck="false" placeholder="工作区（留空 = 用最上面的默认工作区）">
           <button class="btn sm" id="${P("Pick")}" type="button">选择…</button>
-          <button class="btn sm" id="${P("Open")}" type="button">打开</button>
+          <button class="btn sm" id="${P("OpenWs")}" type="button">打开</button>
         </div>
         <div class="dl-row">
           <label class="dl-lab" for="${P("Coll")}">放进文件夹</label>
@@ -1487,6 +1498,16 @@ window.addEventListener("unhandledrejection", (e) => {
             <button class="btn danger" id="${P("Stop")}" type="button" hidden>停止</button>
             <button class="btn primary" id="${P("Retry")}" type="button" hidden></button>
             <button class="btn" id="${P("OpenDir")}" type="button">打开下载目录</button>
+            <details class="menu">
+              <summary class="btn">更多</summary>
+              <div class="menu-pop">
+                <button class="menu-item" id="${P("OpenBlocked")}" type="button">浏览器打开待处理</button>
+                <button class="menu-item" id="${P("ToPreprint")}" type="button" title="把没下到的 DOI 送到「⑩ 预印本」页，找同一篇的预印本">找预印本版本</button>
+                <div class="menu-sep"></div>
+                <button class="menu-item" id="${P("ExportAll")}" type="button">⇩ 结果 CSV</button>
+                <button class="menu-item" id="${P("Export")}" type="button">⇩ 未获取清单</button>
+              </div>
+            </details>
           </span>
         </div>
         <div class="progress"><div class="bar" id="${P("BarFill")}"></div></div>
@@ -1496,7 +1517,6 @@ window.addEventListener("unhandledrejection", (e) => {
       <details id="${P("ResultsWrap")}" hidden open><summary id="${P("ResSum")}">下载明细</summary>
         <div class="dl-restools">
           <label class="setting inline"><input id="${P("OnlyBad")}" type="checkbox" checked><span>只看未获取</span></label>
-          <button class="btn sm" id="${P("Export")}" type="button">导出未获取清单</button>
         </div>
         <div id="${P("Results")}"></div></details>`;
     const G = (n) => document.getElementById(P(n));
@@ -1542,12 +1562,24 @@ window.addEventListener("unhandledrejection", (e) => {
         const shown = view.slice(0, 500);
         G("Results").innerHTML = view.length
           ? `<div class="results-scroll"><table class="results-table">
-          <thead><tr><th>DOI</th><th>状态</th><th>下载渠道</th><th>文件 / 说明</th></tr></thead>
-          <tbody>${shown.map((x) => `<tr>
-            <td>${esc(x.doi || "")}</td>
-            <td>${esc((DL_STATUS[x.status] || [x.status])[0])}</td>
+          <thead><tr><th>DOI</th><th>状态</th><th>下载渠道</th><th>文件 / 说明</th><th></th></tr></thead>
+          <tbody>${shown.map((x) => {
+            const st = DL_STATUS[x.status] || [x.status, "pending"];
+            const got = OKS.includes(x.status), d = esc(x.doi || "");
+            return `<tr>
+            <td>${x.doi ? `<a class="doi-link" href="${esc(doiUrl(x.doi))}" target="_blank" rel="noopener noreferrer">${d}</a>` : "—"}
+              <div class="aux">${esc((x.title || "").slice(0, 90))}</div></td>
+            <td><span class="pill ${st[1]}">${esc(st[0])}</span></td>
             <td>${esc(x.status === "exists" ? "本地已有" : (x.source || ""))}</td>
-            <td class="aux">${esc(x.file || x.note || "")}</td></tr>`).join("")}</tbody></table></div>`
+            <td><div class="dl-file">${esc(x.file || "")}</div><div class="aux">${esc(x.file ? "" : (x.note || ""))}</div></td>
+            <td class="row-acts">${!x.doi ? "" : got
+              ? `<button class="mini-btn" data-pact="attach" data-doi="${d}">重新归档</button>
+                 <button class="mini-btn" data-pact="del" data-doi="${d}">删除</button>`
+              : `<button class="mini-btn" data-pact="open" data-doi="${d}">浏览器打开</button>
+                 <button class="mini-btn" data-pact="carsi" data-doi="${d}">机构登录</button>
+                 <button class="mini-btn" data-pact="attach" data-doi="${d}">归档</button>
+                 <button class="mini-btn" data-pact="del" data-doi="${d}">删除</button>`}</td></tr>`;
+          }).join("")}</tbody></table></div>`
             + (view.length > shown.length ? `<div class="aux">只显示前 ${shown.length} 条，其余请用「导出未获取清单」</div>` : "")
           : `<div class="aux">${S.busy ? "暂时没有失败的条目" : "✓ 全部已获取，没有未获取的条目"}</div>`;
       }
@@ -1623,6 +1655,66 @@ window.addEventListener("unhandledrejection", (e) => {
     }
 
     G("OnlyBad").addEventListener("change", () => render(S.picked.length, null));
+    const rowOf = (doi) => S.rows.get(key(doi)) || { doi, status: "pending" };
+    G("Results").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-pact]");
+      if (!b || b.disabled) return;
+      const doi = b.dataset.doi, row = rowOf(doi);
+      const act = b.dataset.pact;
+      if (act === "open") {
+        api("/api/open-url", { url: row.url || doiUrl(doi) })
+          .then(() => toast("已在浏览器打开，浏览器里可以直接下载")).catch((err) => toast(err.message));
+      } else if (act === "carsi") {
+        b.disabled = true;
+        try { await api("/api/carsi", { doi }); toast("已打开浏览器，登录完成后回来重新点下载即可复用会话"); }
+        catch (err) { toast("打开失败：" + err.message); }
+        setTimeout(() => { b.disabled = false; }, 3000);
+      } else if (act === "attach") {
+        // the user's own PDF goes where this page files its downloads (workspace / folder / structure)
+        b.disabled = true;
+        toast("在弹出的窗口里选择你已下载的 PDF…");
+        const t = target();
+        try {
+          const d = await api("/api/attach", { doi, workspace: t.workspace, collection: t.collection, structure: t.structure,
+                                               template: $("dlTemplate") ? $("dlTemplate").value.trim() : "" });
+          if (d.error) { b.disabled = false; return toast("归档失败：" + d.error); }
+          S.rows.set(key(doi), Object.assign({}, row, d));
+          if (d.dest) S.dest = d.dest;
+          render(S.picked.length || S.rows.size, null);
+          buttons(false);
+          changed(true);
+          toast("已归档：" + d.file);
+        } catch (err) { b.disabled = false; toast("归档失败：" + err.message); }
+      } else if (act === "del") {
+        S.rows.delete(key(doi));
+        S.picked = S.picked.filter((x) => key(x.doi) !== key(doi));
+        render(S.picked.length || S.rows.size, null);
+        buttons(false);
+        changed(true);
+        toast("已从下载结果移除");
+      }
+    });
+    G("OpenBlocked").addEventListener("click", async () => {
+      const rows = unfetched().filter((r) => r.doi);
+      if (!rows.length) return toast("没有待处理的条目");
+      if (rows.length > 12 && !confirm(tr(`将打开 ${rows.length} 个标签页，继续？`))) return;
+      for (const r of rows.slice(0, 12)) {
+        try { await api("/api/open-url", { url: r.url || doiUrl(r.doi) }); } catch { /* ignore */ }
+        await new Promise((res) => setTimeout(res, 400));
+      }
+      toast(`已打开 ${Math.min(rows.length, 12)} 个链接，浏览器里另存即可`);
+    });
+    G("ToPreprint").addEventListener("click", () =>
+      sendToPreprint(unfetched().filter((r) => r.status !== "pending" || !S.busy).map((r) => r.doi)));
+    G("ExportAll").addEventListener("click", () => {
+      const rows = allRows();
+      if (!rows.length) return toast("还没有下载结果");
+      const lines = [["DOI", "标题", "状态", "文件", "来源", "说明", "链接"].join(",")].concat(rows.map((r) => [
+        r.doi, r.title, (DL_STATUS[r.status] || [r.status])[0], r.file, r.source, r.note, r.url || doiUrl(r.doi),
+      ].map((v) => `"${String(v || "").replace(/"/g, '""')}"`).join(",")));
+      saveBlob(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" }), `下载结果_${stamp()}.csv`);
+      toast(`已导出 ${rows.length} 条下载记录`);
+    });
     G("Export").addEventListener("click", () => {
       const rows = unfetched();
       if (!rows.length) return toast("没有未获取的条目");
@@ -1695,7 +1787,7 @@ window.addEventListener("unhandledrejection", (e) => {
         if (d.path) { G("Dir").value = d.path; remember("dir", d.path); toast(tr("本页下载目录：") + d.path); }
       } catch (e) { toast(e.message); }
     });
-    G("Open").addEventListener("click", () =>
+    G("OpenWs").addEventListener("click", () =>
       api("/api/open-folder", { path: S.dest || target().workspace }).catch((e) => toast(e.message)));
     const pageDir = () => target().workspace;
     document.addEventListener("doifinder:settings", syncDefaults);
@@ -2108,6 +2200,19 @@ window.addEventListener("unhandledrejection", (e) => {
   state.rgRows = [];
   state.selected.rg = new Set();
 
+  // Profiles list a paper's cover, frontispiece or correction as items of their own, titled
+  // "Front Cover: <the paper's title>". Their DOIs lead to a one-page cover, not the paper: such items
+  // are marked and left unticked (same patterns as doi_engine.side_record).
+  const RG_COVER = /^\s*((front|back|inside|outside)(\s+(front|back))?\s+cover|cover\s+(picture|feature|image|story|art|profile|page)|frontispiece|issue\s+information|table\s+of\s+contents|graphical\s+abstract|toc\s+graphic|masthead)\b/i;
+  const RG_NOTICE = /^\s*(correction|corrigendum|erratum|errata|retraction|retracted|expression\s+of\s+concern|addendum|withdrawal)\b/i;
+  const rgSide = (t) => (RG_COVER.test(t || "") ? "cover" : RG_NOTICE.test(t || "") ? "notice" : "");
+  // the profile's owner, from /profile/Given-Family-2: a hint that picks the right record among namesakes
+  const rgOwner = (url) => {
+    const m = /researchgate\.net\/profile\/([^/?#]+)/i.exec(url || "");
+    return m ? decodeURIComponent(m[1]).replace(/-\d+$/, "").replace(/[-_]+/g, " ").trim() : "";
+  };
+  const RG_SURE = ["matched", "likely", "provided", "edited"];
+
   function renderRg() {
     histTouch("rg");
     const rows = state.rgRows;
@@ -2123,7 +2228,8 @@ window.addEventListener("unhandledrejection", (e) => {
       <thead><tr><th class="checkcell"></th><th>标题</th><th>ResearchGate</th></tr></thead>
       <tbody>${rows.map((r, i) => `<tr>
         <td class="checkcell"><input type="checkbox" data-sel="rg" data-i="${i}" ${state.selected.rg.has(i) ? "checked" : ""}></td>
-        <td><div class="rowtitle">${esc(r.title)}</div></td>
+        <td><div class="rowtitle">${esc(r.title)}</div>${rgSide(r.title)
+          ? `<span class="pill warn">${rgSide(r.title) === "cover" ? "封面 / 插图页，不是论文正文" : "更正 / 勘误通知"}</span>` : ""}</td>
         <td><a class="doi-link" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">打开</a></td>
       </tr>`).join("")}</tbody></table></div>`;
   }
@@ -2160,6 +2266,7 @@ window.addEventListener("unhandledrejection", (e) => {
         if (j.state === "error") { feedback("rgFeedback", "抓取失败：" + (j.error || ""), true); return; }
         state.rgRows = j.results || [];
         state.selected.rg.clear();
+        state.rgRows.forEach((r, i) => { if (!rgSide(r.title)) state.selected.rg.add(i); });
         renderRg();
         feedback("rgFeedback", j.markdown || "");
         $("rgCount").textContent = `抓到 ${state.rgRows.length} 条`;
@@ -2174,28 +2281,30 @@ window.addEventListener("unhandledrejection", (e) => {
   });
   $("rgNone").addEventListener("click", () => { state.selected.rg.clear(); renderRg(); });
   $("rgResolve").addEventListener("click", async () => {
-    const picked = [...state.selected.rg].map((i) => state.rgRows[i]).filter(Boolean);
-    const use = picked.length ? picked : state.rgRows;
-    if (!use.length) return toast("没有可解析的条目");
+    const use = [...state.selected.rg].sort((a, b) => a - b).map((i) => state.rgRows[i]).filter(Boolean);
+    if (!use.length) return toast("先勾选要下载的条目");
     $("rgResolve").disabled = true;
     feedback("rgFeedback", `正在用标题匹配 DOI（${use.length} 条）…`);
     try {
       const job = await api("/api/lookup", {
         text: use.map((r) => r.title).join("\n"), mode: "titles",
-        author: "", workers: 5, openalex: true, dedup: true, mailto: $("email").value.trim(),
+        author: rgOwner($("rgUrl").value.trim()), workers: 5, openalex: true, dedup: true, mailto: $("email").value.trim(),
       });
       pollJob(job.job_id, (d) => {
         feedback("rgFeedback", `匹配中… ${d.done} / ${d.total}`);
       }, (d) => {
         const rows = d.results || [];
-        const dois = rows.filter((r) => r.doi).map((r) => r.doi);
+        // only confident matches are downloaded: a guessed DOI downloads somebody else's PDF (or a cover)
+        const dois = [...new Set(rows.filter((r) => r.doi && RG_SURE.includes(r.status)).map((r) => r.doi))];
+        const unsure = rows.filter((r) => r.doi && !RG_SURE.includes(r.status)).length;
         state.lookupRows = rows;
         renderLookup();
+        const tail = unsure ? tr(`；${unsure} 条把握不足，没有下载，已放到「① 标题 → DOI」页，核对后可在那里下载`) : "";
         if (dois.length) {
-          feedback("rgFeedback", `解析完成：${dois.length} / ${rows.length} 条拿到 DOI，开始在本页下载`);
+          feedback("rgFeedback", tr(`解析完成：${dois.length} / ${rows.length} 条有把握，开始在本页下载`) + tail);
           dlHere("rg", $("rgResolve"), dois);
         } else {
-          feedback("rgFeedback", "这批标题都没匹配到 DOI", true);
+          feedback("rgFeedback", tr("这批标题没有有把握的 DOI 匹配") + tail, true);
         }
       });
     } catch (e) {
@@ -2608,14 +2717,8 @@ window.addEventListener("unhandledrejection", (e) => {
 
     // 从「② DOI → PDF」送来没下到的 DOI：切到本页，填好，由用户点查找
     $("missingToPreprint").addEventListener("click", () => {
-      const dois = state.downloadRows.filter((r) => !["downloaded", "exists", "pending"].includes(r.status) && r.doi)
-        .map((r) => r.doi);
-      if (!dois.length) return toast("没有未获取的条目");
-      const have = new Set($("ppInput").value.split(/\r?\n/).map((x) => x.trim().toLowerCase()));
-      $("ppInput").value = ($("ppInput").value.trim() ? $("ppInput").value.trim() + "\n" : "")
-        + [...new Set(dois)].filter((d) => !have.has(d.toLowerCase())).join("\n");
-      showTab("preprint");
-      setFb(`已填入 ${dois.length} 个没下到的 DOI，点「查找预印本」`);
+      sendToPreprint(state.downloadRows.filter((r) => !["downloaded", "exists", "pending"].includes(r.status) && r.doi)
+        .map((r) => r.doi));
     });
     refresh();
   })();
