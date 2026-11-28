@@ -398,9 +398,35 @@ def search_variants(title: str) -> list[str]:
     return out
 
 
+# Journals mint separate DOIs for a paper's cover, frontispiece, correction and so on, titled
+# "Front Cover: <the paper's title>". Such records score ~0.9 against the paper's own title, so
+# without a penalty they can win the match and the "PDF" that gets downloaded is a one-page cover.
+_COVER_RE = re.compile(
+    r"^\s*((front|back|inside|outside)(\s+(front|back))?\s+cover|cover\s+(picture|feature|image|story|art|"
+    r"profile|page)|frontispiece|issue\s+information|table\s+of\s+contents|graphical\s+abstract|"
+    r"toc\s+graphic|masthead)\b", re.I)
+_NOTICE_RE = re.compile(
+    r"^\s*(correction|corrigendum|erratum|errata|retraction|retracted|expression\s+of\s+concern|"
+    r"addendum|withdrawal)\b", re.I)
+SIDE_RECORD_PENALTY = 0.35
+
+
+def side_record(title: str) -> str:
+    """'cover' / 'notice' for records that accompany a paper rather than being it; '' otherwise."""
+    if _COVER_RE.match(title or ""):
+        return "cover"
+    if _NOTICE_RE.match(title or ""):
+        return "notice"
+    return ""
+
+
 def _score_all(cands: list[dict], title: str, author_hint: str | None) -> list[dict]:
+    asked = side_record(title)
     for c in cands:
         c["score"] = similarity(title, c["title"])
+        kind = side_record(c["title"])
+        if kind and kind != asked:           # the query names the paper, not its cover / correction
+            c["score"] = round(max(0.0, c["score"] - SIDE_RECORD_PENALTY), 4)
         # repository/librarian-minted records usually carry no author list and are
         # almost never the version of record
         if c["source"] == "crossref" and not c["authors"]:
@@ -450,10 +476,14 @@ def _apply_validation(pool: list[dict], raw: str) -> dict | None:
         return None
     for c in pool:
         c["vscore"] = round(validation.score(c, raw), 4)
+    # a cover or correction sits in the same issue as its paper and validates just as well:
+    # unless the reference itself names one, the paper comes first
+    asked = side_record(title_from_citation(raw) or raw)
+    own = lambda c: side_record(c["title"]) in ("", asked)  # noqa: E731
     supported = [c for c in pool if c["vscore"] >= VALIDATION_ACCEPT]
     if supported:
-        return max(supported, key=lambda c: (c["vscore"], c["score"]))
-    return max(pool, key=lambda c: (c["vscore"], c["score"]))
+        return max(supported, key=lambda c: (own(c), c["vscore"], c["score"]))
+    return max(pool, key=lambda c: (own(c), c["vscore"], c["score"]))
 
 
 def resolve(title: str, http: Http, author_hint: str | None = None, rows: int = 10,
