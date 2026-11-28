@@ -5,12 +5,15 @@ workspace / collection / structure sub-folder, recorded in the one index at the 
 Without one (the old form) it goes straight into `dir`."""
 import json
 import os
+import sys
 
 import pytest
 
-import downloader
-import server
-import sources
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import downloader  # noqa: E402
+import server  # noqa: E402
+import sources  # noqa: E402
 
 META = {"title": "Light-driven radical cyclization", "year": "2021", "first_author": "Wang",
         "journal": "Org. Lett.", "volume": "23", "issue": "4"}
