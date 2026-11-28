@@ -128,6 +128,9 @@ DRIVER = r"""
     const dt = [...document.querySelectorAll("#dlRoot tbody tr")].map((r) => r.textContent.replace(/\s+/g, " "));
     ok("download rows keep order, b now downloaded", dt.length === 3 && /10\.1000\/b.*(已下载|Downloaded)/.test(dt[1]) && /10\.1000\/a.*(已下载|Downloaded)/.test(dt[0]) && /10\.1000\/c.*(无开放获取|No open access)/.test(dt[2]), dt.join("|"));
     ok("download retry hidden when nothing failed", $("retryDownload").hidden);
+    const doiCell = document.querySelector("#dlRoot tbody tr td:first-child");
+    ok("the DOI column is not squeezed (a DOI stays on one line)", doiCell && doiCell.getBoundingClientRect().width > 120,
+       doiCell && Math.round(doiCell.getBoundingClientRect().width));
 
     // ---- journal library: harvest, then download with a visible progress panel
     const tabBtn = [...document.querySelectorAll("[data-tab]")].find((b) => /期刊文库|Journal library/i.test(b.textContent));
