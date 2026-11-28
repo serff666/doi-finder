@@ -35,6 +35,22 @@ window.__jobs = [];
     if (u === "/api/jobs") return json({ jobs: window.__jobs });
     if (u === "/api/archive") return json({ dest: "/ws/archive", items: (body.paths || []).map((p) => ({ ok: true, src: p, dest: p, size: 2048 })) });
     if (u.startsWith("/api/history")) return json({ items: [] });
+    // ResearchGate list: a paper, its cover (same title, own DOI) and a second paper
+    const T = "Visible-Light Photocatalytic Synthesis of Benzofurans via Radical Cyclization";
+    if (u === "/api/rg/list") return json({ job_id: "RG" });
+    if (u === "/api/job/RG") return json({ state: "done", done: 3, total: 3, results: [
+      { title: T, url: "https://www.researchgate.net/publication/1_a" },
+      { title: "Front Cover: " + T, url: "https://www.researchgate.net/publication/2_c" },
+      { title: "Another Paper About Excited-State Dynamics", url: "https://www.researchgate.net/publication/3_b" }] });
+    if (u === "/api/lookup") return json({ job_id: "RL" });
+    if (u === "/api/job/RL") return json({ state: "done", done: 2, total: 2, results: [
+      { n: 1, input: T, title: T, status: "matched", doi: "10.1/a", score: 1 },
+      { n: 2, input: "x", title: "x", status: "uncertain", doi: "10.1/b", score: 0.65 }] });
+    if (u === "/api/download") return json({ job_id: "DL" });
+    if (u === "/api/job/DL") return json({ state: "done", done: 1, total: 1, dest: "/ws/ResearchGate", results: [
+      { doi: "10.1/a", title: T, status: "failed", note: "boom", url: "https://doi.org/10.1/a" }] });
+    if (u === "/api/attach") return json({ status: "downloaded", doi: body.doi, file: "2023_Wang_paper.pdf",
+                                           source: "手动归档", dest: "/ws/ResearchGate/2023" });
     return json({});
   };
 })();
@@ -162,6 +178,45 @@ DRIVER = r"""
     const menu = $("exportXlsx").closest("details.menu");
     menu.open = true; $("exportXlsx").disabled = false; $("exportXlsx").click(); await sleep(20);
     ok("a menu closes after an item is used", !menu.open);
+
+    // ---- ResearchGate: covers are marked and left out; only confident matches are downloaded
+    document.querySelector('[data-tab="rg"]').click();
+    $("rgUrl").value = "https://www.researchgate.net/profile/Li-Wang-12";
+    $("rgFetch").click();
+    await until(() => document.querySelectorAll("#rgRoot tbody tr").length === 3, "rg list");
+    const boxes = [...document.querySelectorAll('#rgRoot [data-sel="rg"]')].map((b) => b.checked);
+    ok("the cover entry is left unticked, the papers are ticked", JSON.stringify(boxes) === "[true,false,true]", JSON.stringify(boxes));
+    ok("the cover entry says what it is", /Cover/.test(document.querySelectorAll("#rgRoot tbody tr")[1].textContent), document.querySelectorAll("#rgRoot tbody tr")[1].textContent);
+    $("rgResolve").click();
+    await until(() => window.__log.some((c) => c[0] === "/api/download"), "rg download");
+    const lk = window.__log.filter((c) => c[0] === "/api/lookup").pop()[1];
+    ok("matching skips the cover and uses the profile owner as author hint",
+       !/Front Cover/.test(lk.text) && lk.text.split("\n").length === 2 && lk.author === "Li Wang", JSON.stringify(lk));
+    const dl = window.__log.filter((c) => c[0] === "/api/download").pop()[1];
+    ok("only the confident match is downloaded", JSON.stringify(dl.dois) === '["10.1/a"]', JSON.stringify(dl.dois));
+    ok("the uncertain one is sent to Title → DOI to check", /uncertain/.test($("rgFeedback").textContent), $("rgFeedback").textContent);
+
+    // ---- the download panel on that page has the tools of DOI → PDF
+    await until(() => document.querySelector('#rgResults [data-pact="attach"]'), "panel rows");
+    const acts = [...document.querySelectorAll('#rgResults [data-pact]')].map((b) => b.dataset.pact).join(",");
+    ok("a failed row offers open / institutional login / file your own PDF / remove", acts === "open,carsi,attach,del", acts);
+    ok("panel menu offers open-pending, preprint, CSV exports", ["rgOpenBlocked", "rgToPreprint", "rgExportAll", "rgExport"].every((id) => $(id)));
+    const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
+    const dup = ids.filter((id, i) => ids.indexOf(id) !== i);
+    ok("every element id is unique (panels do not reuse page ids)", !dup.length, dup.join(","));
+    $("rgToPreprint").click();
+    ok("find preprint versions fills the preprint page", active().tab === "preprint" && /10\.1\/a/.test($("ppInput").value), $("ppInput").value);
+    document.querySelector('[data-tab="rg"]').click();
+    document.querySelector('#rgResults [data-pact="attach"]').click();
+    await until(() => window.__log.some((c) => c[0] === "/api/attach"), "attach");
+    const at = window.__log.filter((c) => c[0] === "/api/attach").pop()[1];
+    // the workspace was changed to /new/ws earlier in this run; the page names its folder after the author
+    ok("filing your own PDF uses this page's folder", at.doi === "10.1/a" && at.workspace === "/new/ws" && at.collection === "Li Wang" && at.structure === "year", JSON.stringify(at));
+    await until(() => /Downloaded/.test(document.querySelector("#rgResults tbody tr") ? document.querySelector("#rgResults tbody tr").textContent : "")
+                       || !document.querySelector("#rgResults tbody tr"), "row updated");
+    $("rgOnlyBad").checked = false; $("rgOnlyBad").dispatchEvent(new Event("change"));
+    ok("the row now shows the filed file", /2023_Wang_paper\.pdf/.test($("rgResults").textContent), $("rgResults").textContent.slice(0, 200));
+    document.querySelector('[data-tab="lookup"]').click();
 
     // ---- language round trip must not wipe icons
     $("langToggle").click(); await sleep(80);

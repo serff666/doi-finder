@@ -583,6 +583,11 @@ window.DF_EN = {
   "期刊信息（审稿周期 / 分区 / 影响因子）": "Journal info (review time / quartile / impact factor)",
   "：还没有数据。点右边按钮从 GitHub 下载约 3 MB，只保存在你的电脑上。": ": no data yet. Click the button on the right to download about 3 MB from GitHub; it is stored only on your computer.",
   // ---- app shell (sidebar, settings page, palette, status bar)
+  "先勾选要下载的条目": "Tick the items to download first",
+  "封面 / 插图页，不是论文正文": "Cover / frontispiece, not the paper itself",
+  "更正 / 勘误通知": "Correction / erratum notice",
+  "还没有下载结果": "No download results yet",
+  "这批标题没有有把握的 DOI 匹配": "None of these titles has a confident DOI match",
   "检索选项": "Lookup options",
   "输入格式说明": "Input format",
   "下载选项": "Download options",
@@ -681,6 +686,9 @@ window.DF_EN = {
 /* 带变量的句子。{n} = 数字，{s} = 任意文字（可为空），英文里用 {1} {2}… 取变量。
  * 先写的先匹配，所以更具体的句式放在前面。变量里还有中文的话会再翻译一遍。 */
 window.DF_EN_RULES = [
+  ["已导出 {n} 条下载记录", "Exported {1} download records"],
+  ["解析完成：{n} / {n} 条有把握，开始在本页下载", "Resolved: {1} / {2} confident matches, downloading on this page"],
+  ["；{n} 条把握不足，没有下载，已放到「① 标题 → DOI」页，核对后可在那里下载", "; {1} uncertain ones were not downloaded: they are on “① Title → DOI” to check and download from there"],
   ["{n} 个任务进行中", "{1} tasks running"],
   ["已导入 {n} 个文件", "Imported {1} files"],
   // ---- 计数

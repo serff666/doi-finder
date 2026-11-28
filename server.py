@@ -871,12 +871,20 @@ class Handler(BaseHTTPRequestHandler):
         doi = (body.get("doi") or "").strip().lower()
         if not re.match(r"^10\.\d{4,9}/\S+$", doi):
             return {"error": "DOI 格式不正确"}
-        dest = (body.get("dir") or load_settings()["download_dir"]).strip()
-        if not self._path_allowed(dest) and os.path.isabs(os.path.expanduser(dest)):
+        # A request that names a workspace files the PDF the way a download would: into the collection
+        # folder and its structure sub-folder, recorded in the one index at the workspace root.
+        # Without one (older pages) the file goes straight into `dir` with that folder's index.
+        filed = bool(str(body.get("workspace") or "").strip())
+        if filed:
+            root, coll_dir, structure = job_paths(body)
+            if not self._openable(root):
+                return {"error": f"工作区无效：{root}（请在本页或顶部选择工作区）"}
+        dest = (body.get("dir") or load_settings()["download_dir"]).strip() if not filed else coll_dir
+        if not filed and not self._path_allowed(dest) and os.path.isabs(os.path.expanduser(dest)):
             # The folder box on the page *is* the download folder: if it was edited but
             # not saved yet, adopt it instead of rejecting a path the user just typed.
             save_settings({"download_dir": os.path.expanduser(dest)})
-        if not self._path_allowed(dest):
+        if not filed and not self._path_allowed(dest):
             return {"error": f"下载目录无效：{dest}（请填写完整路径）"}
         template = body.get("template") or load_settings()["template"]
         src = (body.get("path") or "").strip()
@@ -912,21 +920,27 @@ class Handler(BaseHTTPRequestHandler):
             meta = {"title": "", "year": "", "first_author": "", "journal": ""}
         if not meta.get("title"):
             meta["title"] = doi.replace("/", "_")
+        index_dir = dest
+        if filed:
+            sub = filing.sub_for(structure, meta)
+            dest = os.path.join(coll_dir, *sub.split("/")) if sub else coll_dir
+            index_dir = root
+        rel = (lambda n: os.path.relpath(os.path.join(dest, n), index_dir).replace(os.sep, "/")) if filed else (lambda n: n)
         try:
             os.makedirs(dest, exist_ok=True)
         except Exception as e:  # noqa: BLE001
             return {"error": f"无法创建下载文件夹：{e}"}
         base = downloader.build_name(meta, doi, template)
-        index = downloader.load_index(dest)
+        index = downloader.load_index(index_dir)
         prev = index.get(doi) or {}
         prev_name = prev.get("file") or ""
-        prev_path = os.path.join(dest, prev_name) if prev_name else ""
+        prev_path = os.path.join(index_dir, *prev_name.split("/")) if prev_name else ""
         note = f"{size // 1024} KB · 手动归档"
         if prev_path and os.path.exists(prev_path) and prev_name.lower().endswith(ext):
             # same DOI archived before: never create "(2)" copies, replace in place
             try:
                 if os.path.getsize(prev_path) == size:
-                    record = {"status": "exists", "doi": doi, "file": prev_name,
+                    record = {"status": "exists", "doi": doi, "file": os.path.basename(prev_path),
                               "source": "手动归档", "url": f"https://doi.org/{doi}",
                               "title": prev.get("title", meta.get("title", "")),
                               "year": str(meta.get("year") or ""),
@@ -934,7 +948,7 @@ class Handler(BaseHTTPRequestHandler):
                     return record
                 import shutil
                 shutil.copy2(src, prev_path)
-                name, target = prev_name, prev_path
+                name, target = os.path.basename(prev_path), prev_path
                 note = f"{size // 1024} KB · 已替换原文件"
             except Exception as e:  # noqa: BLE001
                 return {"error": f"替换失败：{e}"}
@@ -951,14 +965,18 @@ class Handler(BaseHTTPRequestHandler):
                 shutil.copy2(src, target)
             except Exception as e:  # noqa: BLE001
                 return {"error": f"复制失败：{e}"}
-        index[doi] = {"file": name, "title": meta.get("title", ""), "saved_at": int(time.time()),
+        index[doi] = {"file": rel(name) if target.startswith(dest) else prev_name,
+                      "title": meta.get("title", ""), "saved_at": int(time.time()),
                       "source": "手动归档", "url": f"https://doi.org/{doi}"}
-        downloader.save_index(dest, index)
+        downloader.save_index(index_dir, index)
         log(f"attached {doi} -> {target}")
         record = {"status": "downloaded", "doi": doi, "file": name, "source": "手动归档",
                   "url": f"https://doi.org/{doi}", "title": meta.get("title", ""),
                   "year": str(meta.get("year") or ""), "note": note,
                   "dest": dest}
+        if filed:
+            _register_job_dir(dest)          # so the page can open the folder it was filed in
+            return record
         # keep the restored list in sync so the update survives a restart too
         last = load_last("download")
         if last.get("results"):
