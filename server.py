@@ -412,6 +412,9 @@ def run_lookup_job(job_id: str, entries: list[dict], opts: dict):
         job["done"] = done
         job["total"] = total
 
+    def step(pos: int, total: int):
+        job["current"] = f"补查未找到的 {pos}/{total}"
+
     try:
         started = time.time()
         results = lookup_all(
@@ -426,7 +429,9 @@ def run_lookup_job(job_id: str, entries: list[dict], opts: dict):
             stop_event=job["cancel"],
             dedup=bool(opts.get("dedup", True)),
             on_result=lambda r: job["results"].append(r),
+            step=step,
         )
+        job["current"] = ""
         job["results"] = results
         job["summary"] = summary(results)
         save_last("lookup", {"at": time.time(), "results": results,

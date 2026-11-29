@@ -136,12 +136,44 @@ def gate(url: str, mailto: str = "", stop=None):
         yield
 
 
-def retry_after(err, default: float = 5.0) -> float:
-    """Seconds to wait after an HTTP 429/503, honouring Retry-After when present."""
+def retry_after(err, default: float = 5.0, cap: float = 20.0) -> float:
+    """Seconds to wait after an HTTP 429/503, honouring Retry-After when present.
+
+    Capped: a service that asks for 60 s is telling us to go away, not to sleep through the batch.
+    """
     try:
         v = err.headers.get("Retry-After")
         if v:
-            return min(float(v), 60.0)
+            return min(float(v), cap)
     except Exception:  # noqa: BLE001
         pass
     return default
+
+
+# ---- hosts that told us to back off -------------------------------------------------------------
+# OpenAlex now needs a free API key; without one it answers 429 with a Retry-After of ~60 s on every
+# fallback request. Retrying that per row turned a 10-title lookup into 20+ minutes. Once a host says
+# "too many requests", stop calling it for a while instead of paying the wait again and again.
+_COOLDOWN: dict[str, tuple[float, str]] = {}
+_COOLDOWN_LOCK = threading.Lock()
+
+
+def host_of(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+
+def cool_host(host: str, seconds: float, reason: str = "") -> None:
+    with _COOLDOWN_LOCK:
+        _COOLDOWN[host] = (time.monotonic() + seconds, reason)
+
+
+def cooling(host: str) -> float:
+    """Seconds left before this host may be called again (0 when it is fine)."""
+    with _COOLDOWN_LOCK:
+        until, _reason = _COOLDOWN.get(host, (0.0, ""))
+        return max(0.0, until - time.monotonic())
+
+
+def clear_cooldowns() -> None:
+    with _COOLDOWN_LOCK:
+        _COOLDOWN.clear()

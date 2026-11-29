@@ -312,10 +312,11 @@ class Stopped(BaseException):
 
 
 class Http:
-    def __init__(self, mailto: str = "", timeout: int = 25, stop=None):
+    def __init__(self, mailto: str = "", timeout: int = 25, stop=None, tries: int = 3):
         self.mailto = mailto
         self.timeout = timeout
         self.stop = stop          # a threading.Event, or anything with is_set()
+        self.tries = tries        # attempts per URL unless the call passes its own
         self.ua = "doi-finder/1.0" + (f" (mailto:{mailto})" if mailto else "")
 
     def _stopped(self) -> bool:
@@ -335,7 +336,13 @@ class Http:
                 raise Stopped("stopped by user")
             time.sleep(min(0.2, left))
 
-    def get_json(self, url: str, tries: int = 3):
+    def get_json(self, url: str, tries: int | None = None):
+        host = netpolicy.host_of(url)
+        left = netpolicy.cooling(host)
+        if left > 0:
+            # told us to back off a moment ago: do not pay the wait again for every row
+            raise RuntimeError(f"{host}: HTTP 429 cooling down ({left:.0f}s left)")
+        tries = max(1, tries if tries is not None else getattr(self, "tries", 3))
         url = netpolicy.prepare(url, self.mailto)
         last = None
         # With a stop flag the request timeout is short, so 停止 is noticed within a few seconds
@@ -361,8 +368,13 @@ class Http:
                 last = f"HTTP {e.code}"
                 if e.code in (400, 404):
                     break
+                if e.code in (429, 503) and host != "api.crossref.org":
+                    # OpenAlex without an API key: a quota stop, not a burst limit. Waiting out its
+                    # Retry-After (60 s) three times per row is what made lookups look "stuck".
+                    netpolicy.cool_host(host, 600, f"HTTP {e.code}")
+                    raise RuntimeError(f"{host}: HTTP {e.code} — pausing this source for 10 minutes")
                 if e.code in (429, 503):
-                    self._pause(netpolicy.retry_after(e, 3.0 * (attempt + 1)))
+                    self._pause(min(netpolicy.retry_after(e, 3.0 * (attempt + 1)), 6.0))
                     continue
             except Exception as e:  # noqa: BLE001
                 if self._stopped():
@@ -776,7 +788,7 @@ class Cache:
 def lookup_all(entries: list[dict], author_hint: str | None = None, rows: int = 10,
                workers: int = 5, mailto: str = "", cache: Cache | None = None,
                use_openalex: bool = True, progress=None, stop_event=None,
-               dedup: bool = True, on_result=None) -> list[dict]:
+               dedup: bool = True, on_result=None, step=None) -> list[dict]:
     http = Http(mailto=mailto, stop=stop_event)
     results: list[dict | None] = [None] * len(entries)
     done = 0
@@ -866,14 +878,22 @@ def lookup_all(entries: list[dict], author_hint: str | None = None, rows: int = 
         if results[i] is None:
             results[i] = stop_row(e)
 
-    # Second sweep: CrossRef relevance rankings wobble under load, so anything that
-    # came back empty or errored gets one calm, sequential retry. Never after 停止.
+    # Second sweep: CrossRef relevance rankings wobble under load, so anything that came back empty
+    # or errored gets one calm retry. Bounded: a handful of rows, one attempt each, a hard deadline —
+    # this used to run silently for minutes after the table already looked finished. Never after 停止.
     retry = [i for i, r in enumerate(results) if r and r.get("status") in ("not_found", "error")]
     if retry and not stopped() and not aborted.is_set():
-        calm = Http(mailto=mailto, timeout=20, stop=stop_event)
-        for i in retry[:8]:
-            if stopped() or aborted.is_set():
+        calm = Http(mailto=mailto, timeout=8, stop=stop_event, tries=1)
+        todo = retry[:8]
+        deadline = time.monotonic() + 20.0
+        for pos, i in enumerate(todo, 1):
+            if stopped() or aborted.is_set() or time.monotonic() > deadline:
                 break
+            if step:
+                try:
+                    step(pos, len(todo))
+                except Exception:  # noqa: BLE001
+                    pass
             e = entries[i]
             if progress:
                 progress(len(entries), len(entries))

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**A lookup no longer sits for minutes on a rate-limited source**
+- Reported as "还是卡住了" with the progress at 6/10 for minutes. The culprit was OpenAlex: without an API key it answers `429` with `Retry-After: 60`, and `Http.get_json` honoured that header (capped at 60 s) and retried 3 times — 183 s for a single row, then the calm retry sweep did it again. One real resolve took **183 s**; after the fix it takes **2 s**, and the next OpenAlex call is skipped in **0 s**.
+- A `429`/`503` from a host that is not Crossref (OpenAlex and friends) is now treated as a quota stop: the host is put on a 10-minute cooldown and the call fails immediately instead of sleeping through `Retry-After`. Crossref still retries politely, but waits are capped (6 s in a job, 20 s in `netpolicy.retry_after`).
+- The calm second sweep is bounded now: at most 8 rows, one attempt each, 20 s total, and it reports "补查未找到的 i/n" in the status line instead of sitting silently at 10/10 (`tests/test_ratelimit.py`).
+
 **停止 during a lookup now actually stops (1-2 s instead of minutes)**
 - Reported from a real run: a 10-title lookup was still "running" 179 s after 停止. The stop flag was only checked before the next row, and one row can sit in `Http.get_json` for 25 s × 3 retries, twice per title, plus a serial "calm" retry sweep of up to 8 rows at 20 s each.
 - `Http` now takes the job's stop event: requests use a 6 s timeout when it is armed, every retry and backoff sleep checks it, and a stopped request raises `Stopped` instead of being recorded as a network error. The polite Crossref gate (`netpolicy.gate`) abandons its slot wait as soon as the job is stopped.

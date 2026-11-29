@@ -568,7 +568,8 @@ window.addEventListener("unhandledrejection", (e) => {
         openalex: $("openalex").checked, dedup: $("dedup").checked, mailto: $("email").value.trim(),
       });
       pollJob(job.job_id, (d) => {
-        $("runStatus").textContent = `正在检索… ${d.done} / ${d.total}`;
+        $("runStatus").textContent = d.current ? `正在检索… ${d.done} / ${d.total} · ${d.current}`
+          : `正在检索… ${d.done} / ${d.total}`;
         $("progressBar").style.width = (d.total ? Math.round(100 * d.done / d.total) : 0) + "%";
       }, (d) => {
         lookupIdle();
