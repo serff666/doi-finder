@@ -18,6 +18,8 @@ from difflib import SequenceMatcher
 
 import validation
 
+import netpolicy
+
 CROSSREF = "https://api.crossref.org/works"
 OPENALEX = "https://api.openalex.org/works"
 
@@ -299,33 +301,107 @@ def parse_entries(text: str, mode: str = "auto") -> list[dict]:
 
 
 # ----------------------------------------------------------------------------- network
+class Stopped(BaseException):
+    """The user pressed 停止 (or the job was cancelled) while a request was in flight.
+
+    A BaseException on purpose: every layer of the resolver has an `except Exception` that turns a
+    failure into a per-row "network error" and carries on with the batch. 停止 must unwind all of
+    them instead of being recorded as six failed rows. (Same reasoning as asyncio.CancelledError.)
+    """
+
+
 class Http:
-    def __init__(self, mailto: str = "", timeout: int = 25):
+    def __init__(self, mailto: str = "", timeout: int = 25, stop=None, tries: int = 3):
         self.mailto = mailto
         self.timeout = timeout
+        self.stop = stop          # a threading.Event, or anything with is_set()
+        self.tries = tries        # attempts per URL unless the call passes its own
         self.ua = "doi-finder/1.0" + (f" (mailto:{mailto})" if mailto else "")
 
-    def get_json(self, url: str, tries: int = 3):
-        import netpolicy
+    def _stopped(self) -> bool:
+        try:
+            return bool(self.stop is not None and self.stop.is_set())
+        except Exception:  # noqa: BLE001 - a broken stop object must not break requests
+            return False
+
+    def _pause(self, seconds: float) -> None:
+        """Sleep, but wake up at once when 停止 is pressed."""
+        end = time.monotonic() + seconds
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            if self._stopped():
+                raise Stopped("stopped by user")
+            time.sleep(min(0.2, left))
+
+    def _fetch(self, req, timeout: float) -> bytes:
+        """The request itself, with its full timeout.
+
+        With a stop flag it runs in a helper thread and this one checks the flag every 0.2 s, so 停止 ends
+        the wait at once (the abandoned request finishes or times out on its own) without shortening the
+        timeout: from some networks Crossref takes well over 6 s to answer."""
+        if self.stop is None:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        box: dict = {}
+
+        def go():
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    box["data"] = r.read()
+            except BaseException as e:  # noqa: BLE001 - handed to the waiting thread
+                box["err"] = e
+
+        t = threading.Thread(target=go, name="http-fetch", daemon=True)
+        t.start()
+        while t.is_alive():
+            if self._stopped():
+                raise Stopped("stopped by user")
+            t.join(0.2)
+        if "err" in box:
+            raise box["err"]
+        return box["data"]
+
+    def get_json(self, url: str, tries: int | None = None):
+        host = netpolicy.host_of(url)
+        left = netpolicy.cooling(host)
+        if left > 0:
+            # told us to back off a moment ago: do not pay the wait again for every row
+            raise RuntimeError(f"{host}: HTTP 429 cooling down ({left:.0f}s left)")
+        tries = max(1, tries if tries is not None else getattr(self, "tries", 3))
         url = netpolicy.prepare(url, self.mailto)
         last = None
         for attempt in range(tries):
+            if self._stopped():
+                raise Stopped("stopped by user")
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": self.ua,
                                                            "Accept": "application/json"})
-                with netpolicy.gate(url, self.mailto), \
-                        urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    return json.loads(r.read().decode("utf-8", "replace"))
+                with netpolicy.gate(url, self.mailto, stop=self.stop):
+                    raw = self._fetch(req, self.timeout)
+                return json.loads(raw.decode("utf-8", "replace"))
+            except Stopped:
+                raise
             except urllib.error.HTTPError as e:
                 last = f"HTTP {e.code}"
                 if e.code in (400, 404):
                     break
+                if e.code in (429, 503) and host != "api.crossref.org":
+                    # OpenAlex without an API key: a quota stop, not a burst limit. Waiting out its
+                    # Retry-After (60 s) three times per row is what made lookups look "stuck".
+                    netpolicy.cool_host(host, 600, f"HTTP {e.code}")
+                    raise RuntimeError(f"{host}: HTTP {e.code} — pausing this source for 10 minutes")
                 if e.code in (429, 503):
-                    time.sleep(netpolicy.retry_after(e, 3.0 * (attempt + 1)))
+                    self._pause(min(netpolicy.retry_after(e, 3.0 * (attempt + 1)), 6.0))
                     continue
             except Exception as e:  # noqa: BLE001
+                if self._stopped():
+                    raise Stopped("stopped by user") from e
                 last = type(e).__name__
-            time.sleep(0.6 * (attempt + 1))
+            self._pause(0.6 * (attempt + 1))
+        if self._stopped():
+            raise Stopped("stopped by user")
         raise RuntimeError(last or "request failed")
 
 
@@ -683,6 +759,8 @@ def resolve(title: str, http: Http, author_hint: str | None = None, rows: int = 
         elif status == "uncertain":
             res["note"] = (res["note"] + "; " if res["note"] else "") + "low title similarity"
         return res
+    except Stopped:
+        raise
     except Exception as e:  # noqa: BLE001 - one bad row must not kill the batch
         res["status"] = "error"
         res["note"] = f"{type(e).__name__}: {e}"
@@ -729,22 +807,27 @@ class Cache:
 def lookup_all(entries: list[dict], author_hint: str | None = None, rows: int = 10,
                workers: int = 5, mailto: str = "", cache: Cache | None = None,
                use_openalex: bool = True, progress=None, stop_event=None,
-               dedup: bool = True, on_result=None) -> list[dict]:
-    http = Http(mailto=mailto)
+               dedup: bool = True, on_result=None, step=None) -> list[dict]:
+    http = Http(mailto=mailto, stop=stop_event)
     results: list[dict | None] = [None] * len(entries)
     done = 0
     lock = threading.Lock()
     seen: dict[str, dict] = {}
+    aborted = threading.Event()
+    stop_reason = {"text": ""}
 
     def stopped() -> bool:
         return bool(stop_event and stop_event.is_set())
 
+    def stop_row(entry: dict) -> dict:
+        return {"status": "stopped", "doi": "", "score": 0.0, "alts": [], "note": "",
+                "n": entry["n"], "input": entry["input"], "title": entry["title"],
+                "provided_doi": entry.get("doi") or ""}
+
     def work(idx: int, entry: dict):
         nonlocal done
-        if stopped():
-            results[idx] = {"status": "stopped", "doi": "", "score": 0.0, "alts": [], "note": "",
-                            "n": entry["n"], "input": entry["input"], "title": entry["title"],
-                            "provided_doi": entry.get("doi") or ""}
+        if stopped() or aborted.is_set():
+            results[idx] = stop_row(entry)
             with lock:
                 done += 1
                 if progress:
@@ -766,6 +849,15 @@ def lookup_all(entries: list[dict], author_hint: str | None = None, rows: int = 
             try:
                 res = resolve(entry["title"], http, author_hint, rows, entry.get("doi"),
                               use_openalex, raw=entry.get("input") or "", expect=entry)
+            except (Stopped, netpolicy.Cancelled) as e:  # 停止 inside the request or the gate wait
+                aborted.set()
+                stop_reason["text"] = str(e)
+                results[idx] = stop_row(entry)
+                with lock:
+                    done += 1
+                    if progress:
+                        progress(done, len(entries))
+                return
             except Exception as e:  # noqa: BLE001 - 一条失败不能拖垮整批 485 条
                 res = {"status": "error", "doi": "", "score": 0.0, "alts": [],
                        "note": f"{type(e).__name__}: {str(e)[:60]}"}
@@ -790,24 +882,46 @@ def lookup_all(entries: list[dict], author_hint: str | None = None, rows: int = 
                 progress(done, len(entries))
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        futures = [ex.submit(work, i, e) for i, e in enumerate(entries)]
-        for f in futures:
-            f.result()
+        try:
+            futures = [ex.submit(work, i, e) for i, e in enumerate(entries)]
+            for f in futures:
+                f.result()
+        except (Stopped, netpolicy.Cancelled):
+            # a worker hit 停止 outside work()'s own guard: cancel what has not started yet and let
+            # the rows already running finish quickly (they see the same flag on their next request)
+            aborted.set()
+            ex.shutdown(wait=True, cancel_futures=True)
 
-    # Second sweep: CrossRef relevance rankings wobble under load, so anything that
-    # came back empty or errored gets one calm, sequential retry.
+    # anything never touched because the batch was stopped is reported as stopped, not missing
+    for i, e in enumerate(entries):
+        if results[i] is None:
+            results[i] = stop_row(e)
+
+    # Second sweep: CrossRef relevance rankings wobble under load, so anything that came back empty
+    # or errored gets one calm retry. Bounded: a handful of rows, one attempt each, a hard deadline —
+    # this used to run silently for minutes after the table already looked finished. Never after 停止.
     retry = [i for i, r in enumerate(results) if r and r.get("status") in ("not_found", "error")]
-    if retry and not stopped():
-        calm = Http(mailto=mailto, timeout=20)
-        for i in retry[:8]:
-            if stopped():
+    if retry and not stopped() and not aborted.is_set():
+        calm = Http(mailto=mailto, timeout=8, stop=stop_event, tries=1)
+        todo = retry[:8]
+        deadline = time.monotonic() + 20.0
+        for pos, i in enumerate(todo, 1):
+            if stopped() or aborted.is_set() or time.monotonic() > deadline:
                 break
+            if step:
+                try:
+                    step(pos, len(todo))
+                except Exception:  # noqa: BLE001
+                    pass
             e = entries[i]
             if progress:
                 progress(len(entries), len(entries))
             try:
                 again = resolve(e["title"], calm, author_hint, rows, e.get("doi"), use_openalex,
                                 raw=e.get("input") or "", expect=e)
+            except (Stopped, netpolicy.Cancelled):
+                aborted.set()
+                break
             except Exception:  # noqa: BLE001
                 continue
             prev = results[i] or {}

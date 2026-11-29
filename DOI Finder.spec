@@ -5,7 +5,7 @@ a = Analysis(
     ['desktop.py'],
     pathex=[],
     binaries=[],
-    datas=[('web', 'web'), ('assets/icon.png', 'assets')],
+    datas=[('web', 'web'), ('assets/icon.png', 'assets'), ('assets/icon.ico', 'assets')],
     hiddenimports=['pypdf', 'openpyxl', 'server', 'webview'],
     hookspath=[],
     hooksconfig={},

@@ -443,6 +443,7 @@ window.DF_EN = {
   "重试没有开始：": "Retry did not start: ",
   "重试没有开始，表格保持原样": "Retry did not start; the table is unchanged",
   "正在停止…（当前这一条查完就停）": "Stopping… (finishes the current one)",
+  "正在停止…（正在中断当前这条请求，几秒内结束）": "Stopping… (interrupting the request in flight; a few seconds)",
   "等待中": "Waiting",
   "没有需要重试的条目": "No items need a retry",
   "未分类": "Unsorted",
@@ -745,6 +746,7 @@ window.DF_EN_RULES = [
   ["已恢复上次检索（{s}）· {n} 篇 · {s}", "Restored the previous lookup ({1}) · {2} titles · {3}"],
   ["已恢复上次下载（{s}）· {s} 未获取的可以继续点「归档」", "Restored the previous download ({1}) · {2}  Items not fetched can be archived."],
   // ---- ① 检索
+  ["补查未找到的 {n}/{n}", "re-checking {1}/{2} not found"],
   ["正在检索… {n} / {n}", "Looking up… {1} / {2}"],
   ["已停止，完成 {n} 篇", "Stopped; {1} done"],
   ["检索中断：{s}。输入的标题还在，点「开始批量检索」可以重来", "Lookup interrupted: {1}. Your titles are still there; click “Start batch lookup” to start over"],

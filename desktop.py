@@ -269,7 +269,9 @@ def main() -> None:
     win.events.loaded += shell.on_loaded
 
     storage = os.path.join(server.DATA or server._temp_safe(), "webview")
-    icon = os.path.join(server.RES, "assets", "icon.png")
+    # Windows (WinForms) loads the window icon with System.Drawing.Icon, which only reads .ico; a .png
+    # there kills the process before the window exists (a windowed build shows no error at all).
+    icon = os.path.join(server.RES, "assets", "icon.ico" if sys.platform == "win32" else "icon.png")
     try:
         webview.start(private_mode=False, storage_path=storage, icon=icon if os.path.isfile(icon) else None,
                       debug=bool(os.environ.get("DOIFINDER_DEBUG")))

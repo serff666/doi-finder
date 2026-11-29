@@ -568,7 +568,8 @@ window.addEventListener("unhandledrejection", (e) => {
         openalex: $("openalex").checked, dedup: $("dedup").checked, mailto: $("email").value.trim(),
       });
       pollJob(job.job_id, (d) => {
-        $("runStatus").textContent = `正在检索… ${d.done} / ${d.total}`;
+        $("runStatus").textContent = d.current ? `正在检索… ${d.done} / ${d.total} · ${d.current}`
+          : `正在检索… ${d.done} / ${d.total}`;
         $("progressBar").style.width = (d.total ? Math.round(100 * d.done / d.total) : 0) + "%";
       }, (d) => {
         lookupIdle();
@@ -590,7 +591,7 @@ window.addEventListener("unhandledrejection", (e) => {
   $("stop").addEventListener("click", async () => {
     if (!state.job) return;
     $("stop").disabled = true;
-    $("runStatus").textContent = "正在停止…（当前这一条查完就停）";
+    $("runStatus").textContent = "正在停止…（正在中断当前这条请求，几秒内结束）";
     try { await api(`/api/stop/${state.job}`, {}); } catch { /* ignore */ }
   });
 

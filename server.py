@@ -39,7 +39,7 @@ import platform_util
 import preprints
 import scihub
 import sources
-from doi_engine import Cache, Http, lookup_all, parse_entries
+from doi_engine import Cache, Http, Stopped, lookup_all, parse_entries
 from exporters import EXPORTERS, summary
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -412,6 +412,9 @@ def run_lookup_job(job_id: str, entries: list[dict], opts: dict):
         job["done"] = done
         job["total"] = total
 
+    def step(pos: int, total: int):
+        job["current"] = f"补查未找到的 {pos}/{total}"
+
     try:
         started = time.time()
         results = lookup_all(
@@ -426,7 +429,9 @@ def run_lookup_job(job_id: str, entries: list[dict], opts: dict):
             stop_event=job["cancel"],
             dedup=bool(opts.get("dedup", True)),
             on_result=lambda r: job["results"].append(r),
+            step=step,
         )
+        job["current"] = ""
         job["results"] = results
         job["summary"] = summary(results)
         save_last("lookup", {"at": time.time(), "results": results,
@@ -434,10 +439,19 @@ def run_lookup_job(job_id: str, entries: list[dict], opts: dict):
         job["state"] = "stopped" if job["cancel"].is_set() else "done"
         log(f"lookup job {job_id}: {len(results)} titles in {time.time() - started:.0f}s "
             f"-> {job['summary']}")
-    except Exception as e:  # noqa: BLE001
-        job["state"] = "error"
-        job["error"] = f"{type(e).__name__}: {e}"
-        log(f"lookup job {job_id} failed: {e}")
+    except BaseException as e:  # noqa: BLE001
+        # Stopped / netpolicy.Cancelled: 停止 pressed while a request was in flight — the batch ends
+        # here, the rows that were already done stay in the table. Any other BaseException is a real
+        # failure (or interpreter shutdown) and is reported as an error.
+        stopped = isinstance(e, Stopped) or type(e).__name__ == "Cancelled"
+        job["state"] = "stopped" if stopped else "error"
+        if not stopped:
+            job["error"] = f"{type(e).__name__}: {e}"
+        job["results"] = job["results"] or []
+        job["summary"] = job.get("summary") or ("已停止" if stopped else "")
+        save_last("lookup", {"at": time.time(), "results": job["results"],
+                              "summary": job["summary"], "stopped": stopped})
+        log(f"lookup job {job_id} {'stopped' if stopped else 'failed'}: {e}")
 
 
 def preprint_one(entry: dict, http, email: str = "") -> dict:

@@ -34,3 +34,4 @@ bench/out/
 *.tmp
 .DS_Store
 Thumbs.db
+last_lookup.json
