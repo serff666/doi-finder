@@ -163,3 +163,61 @@ def test_stop_endpoint_marks_the_lookup_job_stopped_immediately():
         assert server.JOBS["jui"]["state"] == "stopped"
     finally:
         server.JOBS.pop("jui", None)
+
+
+class SlowServer:
+    """Answers every request with a small JSON body, but only after `delay` seconds (a slow network)."""
+
+    def __init__(self, delay: float):
+        import http.server
+
+        delay_s = delay
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                time.sleep(delay_s)
+                body = b'{"message": {"items": []}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_port}/works"
+
+    def close(self):
+        self.srv.shutdown()
+
+
+def test_a_slow_answer_is_not_cut_off_because_stop_is_possible():
+    """Being stoppable must not shorten the request timeout: from some networks Crossref takes well over
+    6 s to answer, and a 6 s cut-off turned those rows into network errors."""
+    slow = SlowServer(8.0)
+    try:
+        http = de.Http(stop=threading.Event(), timeout=25, tries=1)
+        assert http.get_json(slow.url) == {"message": {"items": []}}
+    finally:
+        slow.close()
+
+
+def test_stop_during_a_slow_answer_is_immediate():
+    slow = SlowServer(20.0)
+    try:
+        ev = threading.Event()
+        threading.Timer(0.5, ev.set).start()
+        http = de.Http(stop=ev, timeout=25, tries=1)
+        t0 = time.time()
+        try:
+            http.get_json(slow.url)
+            outcome = "returned"
+        except de.Stopped:
+            outcome = "Stopped"
+        took = time.time() - t0
+        assert outcome == "Stopped" and took < 2, (outcome, round(took, 1))
+    finally:
+        slow.close()

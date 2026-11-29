@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import socket
 import threading
 import time
 import unicodedata
@@ -336,6 +335,34 @@ class Http:
                 raise Stopped("stopped by user")
             time.sleep(min(0.2, left))
 
+    def _fetch(self, req, timeout: float) -> bytes:
+        """The request itself, with its full timeout.
+
+        With a stop flag it runs in a helper thread and this one checks the flag every 0.2 s, so 停止 ends
+        the wait at once (the abandoned request finishes or times out on its own) without shortening the
+        timeout: from some networks Crossref takes well over 6 s to answer."""
+        if self.stop is None:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        box: dict = {}
+
+        def go():
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    box["data"] = r.read()
+            except BaseException as e:  # noqa: BLE001 - handed to the waiting thread
+                box["err"] = e
+
+        t = threading.Thread(target=go, name="http-fetch", daemon=True)
+        t.start()
+        while t.is_alive():
+            if self._stopped():
+                raise Stopped("stopped by user")
+            t.join(0.2)
+        if "err" in box:
+            raise box["err"]
+        return box["data"]
+
     def get_json(self, url: str, tries: int | None = None):
         host = netpolicy.host_of(url)
         left = netpolicy.cooling(host)
@@ -345,23 +372,15 @@ class Http:
         tries = max(1, tries if tries is not None else getattr(self, "tries", 3))
         url = netpolicy.prepare(url, self.mailto)
         last = None
-        # With a stop flag the request timeout is short, so 停止 is noticed within a few seconds
-        # instead of after a full minute-long attempt.
-        timeout = min(self.timeout, 6) if self.stop is not None else self.timeout
         for attempt in range(tries):
             if self._stopped():
                 raise Stopped("stopped by user")
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": self.ua,
                                                            "Accept": "application/json"})
-                with netpolicy.gate(url, self.mailto, stop=self.stop), \
-                        urllib.request.urlopen(req, timeout=timeout) as r:
-                    try:
-                        return json.loads(r.read().decode("utf-8", "replace"))
-                    except (socket.timeout, TimeoutError) as e:
-                        if self._stopped():
-                            raise Stopped("stopped by user") from e
-                        raise
+                with netpolicy.gate(url, self.mailto, stop=self.stop):
+                    raw = self._fetch(req, self.timeout)
+                return json.loads(raw.decode("utf-8", "replace"))
             except Stopped:
                 raise
             except urllib.error.HTTPError as e:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stopping no longer costs slow networks their answers: being stoppable used to cut every lookup request's timeout to 6 s, so from networks where Crossref answers slowly rows turned into network errors. The request now keeps its full timeout and runs in a helper thread; the stop flag is checked every 0.2 s, so 停止 still ends a request at once (`tests/test_stop.py`: an 8 s answer is kept, a stop during a 20 s answer takes < 2 s).
+
 **A lookup no longer sits for minutes on a rate-limited source**
 - Reported as "还是卡住了" with the progress at 6/10 for minutes. The culprit was OpenAlex: without an API key it answers `429` with `Retry-After: 60`, and `Http.get_json` honoured that header (capped at 60 s) and retried 3 times — 183 s for a single row, then the calm retry sweep did it again. One real resolve took **183 s**; after the fix it takes **2 s**, and the next OpenAlex call is skipped in **0 s**.
 - A `429`/`503` from a host that is not Crossref (OpenAlex and friends) is now treated as a quota stop: the host is put on a 10-minute cooldown and the call fails immediately instead of sleeping through `Retry-After`. Crossref still retries politely, but waits are capped (6 s in a job, 20 s in `netpolicy.retry_after`).
