@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**停止 during a lookup now actually stops (1-2 s instead of minutes)**
+- Reported from a real run: a 10-title lookup was still "running" 179 s after 停止. The stop flag was only checked before the next row, and one row can sit in `Http.get_json` for 25 s × 3 retries, twice per title, plus a serial "calm" retry sweep of up to 8 rows at 20 s each.
+- `Http` now takes the job's stop event: requests use a 6 s timeout when it is armed, every retry and backoff sleep checks it, and a stopped request raises `Stopped` instead of being recorded as a network error. The polite Crossref gate (`netpolicy.gate`) abandons its slot wait as soon as the job is stopped.
+- Rows never started because of 停止 are reported as stopped, so a batch of 10 no longer shows fewer than 10 rows after an early stop; the serial retry sweep is skipped entirely.
+- Second bug found while verifying: a stop pressed while a row was waiting for a Crossref slot killed the worker thread with `netpolicy.Cancelled`, leaving the job in "running" forever (`done` stuck at 8/10). Both the gate wait and the request path now mark the row stopped and finish the job as "stopped".
+- The page says "正在停止…（正在中断当前这条请求，几秒内结束）" instead of promising to wait for the current row (`tests/test_stop.py`).
+
 **ResearchGate: no more covers instead of papers**
 - A paper's cover, frontispiece, issue information or correction is a separate record with its own DOI and the paper's title behind a prefix ("Front Cover: <title>"); it scored ~0.9 against the paper and could win the match, so the "PDF" was a one-page cover. The matcher now pushes such records down unless the input itself names one (`doi_engine.side_record`), for title matching and for validated references; when only a cover is found the row is "not found" instead of downloading the cover.
 - The ResearchGate page marks cover / correction entries of a profile and leaves them unticked, uses the profile owner as author hint, and downloads only confident matches; uncertain ones go to ① to check.

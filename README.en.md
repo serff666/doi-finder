@@ -102,6 +102,8 @@ Each page downloads in place with its own progress panel (progress, pause, stop,
 
 **Sources**: Crossref first; when Crossref has no usable result, OpenAlex can be asked (the switch "Use OpenAlex when Crossref falls short", on by default). "Look up identical titles once" merges duplicates.
 
+**Stop**: Stop interrupts the request in flight and the batch ends within a second or two (at worst one 6-second request timeout); rows that never started are marked "stopped" and the results already found stay in the table.
+
 **Scoring**: title similarity is the base. If the input has a year, first author, journal or volume/pages, they are compared with each candidate:
 
 - only a clear contradiction counts against a candidate: a year two or more apart, or a first author who is none of the candidate's authors, lowers the grade by one level and says so in the note; fields missing from the input never count against it;

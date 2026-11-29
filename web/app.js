@@ -590,7 +590,7 @@ window.addEventListener("unhandledrejection", (e) => {
   $("stop").addEventListener("click", async () => {
     if (!state.job) return;
     $("stop").disabled = true;
-    $("runStatus").textContent = "正在停止…（当前这一条查完就停）";
+    $("runStatus").textContent = "正在停止…（正在中断当前这条请求，几秒内结束）";
     try { await api(`/api/stop/${state.job}`, {}); } catch { /* ignore */ }
   });
 

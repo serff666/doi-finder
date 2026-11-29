@@ -1,4 +1,4 @@
-"""Multi-field matching: year / first author / journal evidence on top of title similarity.
+﻿"""Multi-field matching: year / first author / journal evidence on top of title similarity.
 
 Every network call is faked; nothing here touches the internet.
 """
@@ -316,7 +316,7 @@ def test_parse_entries_carries_expectations():
 # ------------------------------------------------------------------ batch: cache + dedup
 def _with_fake(items, fn):
     orig = de.Http
-    de.Http = lambda mailto="", timeout=25: FakeHttp(items)
+    de.Http = lambda mailto="", timeout=25, stop=None: FakeHttp(items)
     try:
         return fn()
     finally:
@@ -346,7 +346,7 @@ def test_identical_plain_titles_still_deduplicate():
     entries = [{"n": 1, "input": T, "title": T}, {"n": 2, "input": "2. " + T, "title": T}]
     http = FakeHttp([item])
     orig = de.Http
-    de.Http = lambda mailto="", timeout=25: http
+    de.Http = lambda mailto="", timeout=25, stop=None: http
     try:
         res = de.lookup_all(entries, workers=1)
     finally:
@@ -490,3 +490,5 @@ def test_side_record_does_not_flag_ordinary_titles():
     for t, kind in (("Inside Back Cover: X", "cover"), ("Cover Picture: X", "cover"), ("Frontispiece: X", "cover"),
                     ("Issue Information", "cover"), ("Correction to: X", "notice"), ("Erratum", "notice")):
         assert de.side_record(t) == kind, t
+
+
